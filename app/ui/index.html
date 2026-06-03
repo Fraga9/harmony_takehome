@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Harmony Scheduler</title>
+  <style>
+    body { margin: 0; font-family: Arial, sans-serif; color: #17202a; background: #f6f7f9; }
+    main { max-width: 1180px; margin: 0 auto; padding: 24px; }
+    h1 { font-size: 28px; margin: 0 0 16px; }
+    .layout { display: grid; grid-template-columns: 420px 1fr; gap: 20px; align-items: start; }
+    textarea { width: 100%; min-height: 520px; resize: vertical; font-family: Consolas, monospace; font-size: 12px; border: 1px solid #c9ced6; border-radius: 6px; padding: 12px; box-sizing: border-box; }
+    button { margin-top: 10px; padding: 10px 14px; border: 0; border-radius: 6px; background: #146c5f; color: white; font-weight: 700; cursor: pointer; }
+    .panel { background: white; border: 1px solid #d8dde5; border-radius: 6px; padding: 16px; margin-bottom: 16px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, minmax(120px, 1fr)); gap: 10px; }
+    .metric { border: 1px solid #d8dde5; border-radius: 6px; padding: 10px; }
+    .metric span { display: block; font-size: 12px; color: #5d6977; }
+    .metric strong { font-size: 20px; }
+    .util { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+    .util .chip { border: 1px solid #d8dde5; border-radius: 999px; padding: 4px 10px; font-size: 12px; background: #f1f4f8; }
+    .util .chip strong { color: #146c5f; }
+    .resource { margin: 14px 0; }
+    .resource-name { font-weight: 700; margin-bottom: 4px; display: flex; justify-content: space-between; }
+    .resource-name .pct { color: #5d6977; font-weight: 400; }
+    .track { position: relative; height: 34px; background: #eef1f5; border: 1px solid #d8dde5; border-radius: 4px; overflow: hidden; }
+    .bar { position: absolute; top: 4px; bottom: 4px; border-radius: 4px; background: #2f6fed; color: white; font-size: 11px; display: flex; align-items: center; justify-content: center; white-space: nowrap; overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid #e2e6ec; padding: 8px; text-align: left; }
+    th { color: #5d6977; }
+    pre { white-space: pre-wrap; color: #9b1c31; }
+    @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } .kpis { grid-template-columns: repeat(2, minmax(120px, 1fr)); } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Harmony Scheduler</h1>
+    <div class="layout">
+      <section class="panel">
+        <textarea id="payload"></textarea>
+        <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
+          <label for="objective" style="font-size:13px;color:#5d6977">Objective</label>
+          <select id="objective" style="padding:8px;border:1px solid #c9ced6;border-radius:6px">
+            <option value="min_tardiness">min_tardiness</option>
+            <option value="min_makespan">min_makespan</option>
+          </select>
+          <button id="run">Schedule</button>
+        </div>
+      </section>
+      <section>
+        <div class="panel">
+          <div id="kpis" class="kpis"></div>
+          <div id="utilization" class="util"></div>
+        </div>
+        <div class="panel">
+          <div id="gantt"></div>
+        </div>
+        <div class="panel">
+          <table>
+            <thead><tr><th>Product</th><th>Step</th><th>Resource</th><th>Start</th><th>End</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <pre id="error"></pre>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script>
+    const sample = {
+      "horizon": {"start": "2025-11-03T08:00:00", "end": "2025-11-03T16:00:00"},
+      "resources": [
+        {"id": "Fill-1", "capabilities": ["fill"], "calendar": [["2025-11-03T08:00:00", "2025-11-03T12:00:00"], ["2025-11-03T12:30:00", "2025-11-03T16:00:00"]]},
+        {"id": "Fill-2", "capabilities": ["fill"], "calendar": [["2025-11-03T08:00:00", "2025-11-03T16:00:00"]]},
+        {"id": "Label-1", "capabilities": ["label"], "calendar": [["2025-11-03T08:00:00", "2025-11-03T16:00:00"]]},
+        {"id": "Pack-1", "capabilities": ["pack"], "calendar": [["2025-11-03T08:00:00", "2025-11-03T16:00:00"]]}
+      ],
+      "changeover_matrix_minutes": {"values": {"standard->standard": 0, "standard->premium": 20, "premium->standard": 20, "premium->premium": 0}},
+      "products": [
+        {"id": "P-100", "family": "standard", "due": "2025-11-03T12:30:00", "route": [{"capability": "fill", "duration_minutes": 30}, {"capability": "label", "duration_minutes": 20}, {"capability": "pack", "duration_minutes": 15}]},
+        {"id": "P-101", "family": "premium", "due": "2025-11-03T15:00:00", "route": [{"capability": "fill", "duration_minutes": 35}, {"capability": "label", "duration_minutes": 25}, {"capability": "pack", "duration_minutes": 15}]},
+        {"id": "P-102", "family": "standard", "due": "2025-11-03T13:30:00", "route": [{"capability": "fill", "duration_minutes": 25}, {"capability": "label", "duration_minutes": 20}]},
+        {"id": "P-103", "family": "premium", "due": "2025-11-03T14:00:00", "route": [{"capability": "fill", "duration_minutes": 30}, {"capability": "label", "duration_minutes": 20}, {"capability": "pack", "duration_minutes": 15}]}
+      ],
+      "settings": {"time_limit_seconds": 30, "objective_mode": "min_tardiness"}
+    };
+    payload.value = JSON.stringify(sample, null, 2);
+
+    run.onclick = async () => {
+      error.textContent = "";
+      rows.innerHTML = "";
+      gantt.innerHTML = "";
+      kpis.innerHTML = "";
+      utilization.innerHTML = "";
+      let bodyToSend = payload.value;
+      try {
+        const parsed = JSON.parse(payload.value);
+        parsed.settings = {...(parsed.settings || {}), objective_mode: objective.value};
+        bodyToSend = JSON.stringify(parsed);
+      } catch (_) { /* leave raw text so the API surfaces the validation error */ }
+      const res = await fetch("/schedule", {method: "POST", headers: {"Content-Type": "application/json"}, body: bodyToSend});
+      const data = await res.json();
+      if (!res.ok) {
+        error.textContent = JSON.stringify(data, null, 2);
+        return;
+      }
+      renderKpis(data.kpis);
+      renderUtilization(data.kpis.utilization_pct);
+      renderRows(data.assignments);
+      renderGantt(data.assignments, data.kpis.utilization_pct);
+    };
+
+    function renderKpis(values) {
+      const items = [
+        ["Tardiness", values.tardiness_minutes],
+        ["Changeovers", values.changeover_count],
+        ["Setup minutes", values.changeover_minutes],
+        ["Makespan", values.makespan_minutes]
+      ];
+      kpis.innerHTML = items.map(([label, value]) => `<div class="metric"><span>${label}</span><strong>${value}</strong></div>`).join("");
+    }
+
+    function renderUtilization(utilization) {
+      const entries = Object.entries(utilization || {});
+      if (!entries.length) return;
+      utilization_el().innerHTML = `<span style="font-size:12px;color:#5d6977;align-self:center">Utilization</span>` +
+        entries.map(([resource, pct]) => `<div class="chip">${resource} <strong>${pct}%</strong></div>`).join("");
+    }
+
+    function utilization_el() { return document.getElementById("utilization"); }
+
+    function renderRows(assignments) {
+      rows.innerHTML = assignments.map(a => `<tr><td>${a.product}</td><td>${a.step_index} ${a.capability}</td><td>${a.resource}</td><td>${fmt(a.start)}</td><td>${fmt(a.end)}</td></tr>`).join("");
+    }
+
+    function renderGantt(assignments, utilization = {}) {
+      const starts = assignments.map(a => new Date(a.start).getTime());
+      const ends = assignments.map(a => new Date(a.end).getTime());
+      const min = Math.min(...starts), max = Math.max(...ends), span = max - min || 1;
+      const byResource = {};
+      assignments.forEach(a => (byResource[a.resource] ||= []).push(a));
+      gantt.innerHTML = Object.entries(byResource).map(([resource, list]) => {
+        const bars = list.map(a => {
+          const left = ((new Date(a.start).getTime() - min) / span) * 100;
+          const width = ((new Date(a.end).getTime() - new Date(a.start).getTime()) / span) * 100;
+          const title = `${a.product} ${a.capability} · ${fmt(a.start)}–${fmt(a.end)}`;
+          return `<div class="bar" title="${title}" style="left:${left}%;width:${Math.max(width, 2)}%">${a.product} ${a.capability}</div>`;
+        }).join("");
+        const pct = utilization[resource] != null ? `<span class="pct">${utilization[resource]}% util</span>` : "";
+        return `<div class="resource"><div class="resource-name"><span>${resource}</span>${pct}</div><div class="track">${bars}</div></div>`;
+      }).join("");
+    }
+
+    function fmt(value) {
+      return new Date(value).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    }
+  </script>
+</body>
+</html>
